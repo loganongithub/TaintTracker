@@ -58,7 +58,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("status", help="show collection and scan progress")
 
-    for command in (collect, scan_all, top, commands.choices["status"]):
+    llm = commands.add_parser("llm-triage", help="rank findings with a local LLM (Ollama)")
+    llm.add_argument("--model", default=None, help="Ollama model (default qwen3:14b)")
+    llm.add_argument("--confidence", choices=["high", "low", "all"], default="high")
+    llm.add_argument("--rule", choices=["ssrf", "path-traversal"])
+    llm.add_argument("--limit", type=int, help="stop after this many findings")
+    llm.add_argument("--rescan", action="store_true", help="ignore cached results")
+
+    lev = commands.add_parser("llm-eval", help="score the LLM ranking against labels")
+    lev.add_argument("--model", default=None, help="Ollama model whose results to score")
+    lev.add_argument("--test-frac", type=float, default=0.5)
+    lev.add_argument("--seed", type=int, default=0)
+
+    for command in (collect, scan_all, top, llm, lev, commands.choices["status"]):
         command.add_argument("--data", type=Path, default=DATA, help="data directory")
     return parser
 
@@ -213,6 +225,34 @@ def run_top(args) -> int:
     return 0
 
 
+def run_llm_triage(args) -> int:
+    from taintscan.llm import batch
+    from taintscan.llm.client import DEFAULT_MODEL, OllamaClient
+    from taintscan.storage import Store
+
+    client = OllamaClient(model=args.model or DEFAULT_MODEL)
+    if not client.available():
+        print("Ollama is not reachable at http://127.0.0.1:11434 — start it with `ollama serve`.")
+        return 1
+    store = Store(args.data / "taintscan.db")
+    summary = batch.run(store, client, args.data, confidence=args.confidence,
+                        rule=args.rule, limit=args.limit, rescan=args.rescan)
+    print(summary)
+    return 0
+
+
+def run_llm_eval(args) -> int:
+    from taintscan.llm import evaluate
+    from taintscan.llm.client import DEFAULT_MODEL, OllamaClient
+    from taintscan.storage import Store
+
+    model = OllamaClient(model=args.model or DEFAULT_MODEL).digest()
+    store = Store(args.data / "taintscan.db")
+    path = evaluate.report(store, args.data, model, test_frac=args.test_frac, seed=args.seed)
+    print(f"report written to {path}")
+    return 0
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     handlers = {
@@ -222,6 +262,8 @@ def main(argv=None) -> int:
         "scan-all": run_scan_all,
         "status": run_status,
         "top": run_top,
+        "llm-triage": run_llm_triage,
+        "llm-eval": run_llm_eval,
     }
     return handlers[args.command](args)
 
