@@ -15,6 +15,21 @@ FROM_URL_PARAM = "route"  # a plain <name> URL parameter: cannot contain "/"
 
 
 @dataclass(frozen=True)
+class Frame:
+    """An intermediate call site the taint passes through on its way to the sink.
+
+    One per hop between the entry function's call and the sink, ordered from
+    the entry (top) down toward the sink. These let a reader (or the LLM
+    triage) follow how the entry's untrusted value becomes the sink argument,
+    instead of seeing only the two endpoints.
+    """
+
+    function: str  # dotted name of the function this call site is inside
+    file: str
+    line: int  # the line of the call that leads further toward the sink
+
+
+@dataclass(frozen=True)
 class Entry:
     """One way untrusted data gets to a sink: the function where it enters."""
 
@@ -28,6 +43,8 @@ class Entry:
     # there is no decorator but the app has a before_request hook.
     auth: str = "none"
     guarded: bool = False  # a validator-looking function is called along the way
+    # Call sites between this entry's `line` and the sink, entry-to-sink order.
+    frames: tuple[Frame, ...] = ()
 
 
 @dataclass(frozen=True)
