@@ -63,6 +63,7 @@ class Hop:
     code: str = ""  # numbered snippet around `line`, sink marked with ">>"
     decorators: tuple[str, ...] = ()  # route/auth decorators above the function
     converter: str | None = None  # Flask converter for the entry param, if route
+    via: bool = False  # an intermediate call site, not an entry point
 
 
 @dataclass
@@ -113,8 +114,8 @@ class FindingContext:
         # Keep the sink and the entry hops; drop middle hops first if over budget.
         shown = _trim(self.hops, max_chars - len(_sink_section(self)))
         for h in shown:
-            lines.append(f"--- {'route ' if h.is_route else ''}{h.function}  "
-                         f"({h.file}:{h.line}) ---")
+            kind = "route " if h.is_route else "via " if h.via else ""
+            lines.append(f"--- {kind}{h.function}  ({h.file}:{h.line}) ---")
             lines.append(h.code)
         lines.append(_sink_section(self))
         lines.append("[END CODE]")
@@ -176,6 +177,34 @@ def _snippet(path: Path, line: int, window: int) -> str:
     for i in range(lo, hi + 1):
         mark = ">>" if i == line else "  "
         out.append(f"{mark}{i:5} {text[i - 1][:160]}")
+    return "\n".join(out)
+
+
+def _flow_snippet(path: Path, call_line: int, func: str, window: int) -> str:
+    """Code of one intermediate hop: the enclosing `def` through the call.
+
+    A plain ±window around the call hides where the passed-on value was built
+    (e.g. `srcDir = os.path.join(base, user_lang)` above the call), which is
+    exactly the data flow the reader needs. So show the signature and the body
+    down to the call. For a long function, keep the top (where locals are
+    usually set up) and the lines around the call, with the gap marked.
+    """
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return f"   (could not read {path.name})"
+    def_line = _find_def(text, call_line, func)
+    hi = min(len(text), call_line + window)
+    head = set(range(def_line, min(def_line + 12, len(text) + 1)))  # def + top of body
+    around = set(range(max(1, call_line - window), hi + 1))         # the call itself
+    show = sorted(n for n in head | around if 1 <= n <= len(text))
+    out, prev = [], None
+    for i in show:
+        if prev is not None and i != prev + 1:
+            out.append("        ...")
+        mark = ">>" if i == call_line else "  "
+        out.append(f"{mark}{i:5} {text[i - 1][:160]}")
+        prev = i
     return "\n".join(out)
 
 
@@ -272,6 +301,19 @@ def build_context(finding: dict, repo: dict, cache_dir: Path, window: int = 6) -
         for s in _sanitizers_in(code, e["file"], e["line"]):
             if s not in seen_sanitizers:
                 seen_sanitizers.append(s)
+        # The call sites between the entry and the sink: where the entry's
+        # untrusted value is passed on toward the sink. Without these the model
+        # sees only the two endpoints and cannot follow the data flow.
+        for fr in e.get("frames", []):
+            frame_code = _flow_snippet(root / fr["file"], fr["line"], fr["function"], window)
+            ctx.hops.append(Hop(
+                function=fr["function"], file=fr["file"], line=fr["line"],
+                source=e["source"], depth=e.get("depth", 0), is_route=False,
+                auth=e.get("auth", "none"), code=frame_code, via=True,
+            ))
+            for s in _sanitizers_in(frame_code, fr["file"], fr["line"]):
+                if s not in seen_sanitizers:
+                    seen_sanitizers.append(s)
     for s in _sanitizers_in(sink_code, finding["file"], finding["line"]):
         if s not in seen_sanitizers:
             seen_sanitizers.append(s)

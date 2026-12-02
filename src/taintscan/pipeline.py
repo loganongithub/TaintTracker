@@ -97,7 +97,16 @@ def scan_repo(store: Store, repo, clones: Path, keep: bool = False) -> int:
             replace(
                 f,
                 file=relative(f.file),
-                entries=tuple(replace(entry, file=relative(entry.file)) for entry in f.entries),
+                entries=tuple(
+                    replace(
+                        entry,
+                        file=relative(entry.file),
+                        frames=tuple(
+                            replace(fr, file=relative(fr.file)) for fr in entry.frames
+                        ),
+                    )
+                    for entry in f.entries
+                ),
             )
             for f in project.run()
         ]

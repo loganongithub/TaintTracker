@@ -7,6 +7,7 @@ from functools import cached_property
 
 from taintscan.engine.names import ImportMap
 from taintscan.engine.taint import CLEAN, Taint
+from taintscan.finding import Frame
 
 
 # Names that suggest a function checks or cleans its input. The engine does
@@ -76,6 +77,9 @@ class SinkHit:
     weak: bool = False  # reached only by weak taint (see taint.py)
     depth: int = 0  # calls between here and where the data came in
     guarded: bool = False  # a validator-looking function is called along the way
+    # Intermediate call sites accumulated as the hit propagates up through
+    # callers, entry-to-sink order. Empty for a sink reached directly.
+    frames: tuple[Frame, ...] = ()
 
 
 @dataclass

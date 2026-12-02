@@ -31,7 +31,7 @@ from taintscan.engine.taint import (
     weaken_rule,
     without,
 )
-from taintscan.finding import FROM_REQUEST, HIGH, LOW, PATH_TRAVERSAL, SSRF, Entry, Finding
+from taintscan.finding import FROM_REQUEST, HIGH, LOW, PATH_TRAVERSAL, SSRF, Entry, Finding, Frame
 from taintscan.rules import (
     CARRIERS,
     CLEANERS,
@@ -54,6 +54,10 @@ from taintscan.rules import (
 )
 
 State = dict[str, Taint]
+
+# Most intermediate call sites to keep on a hit as it propagates. Caps the
+# chain so deep recursion cannot grow it without bound (depth is capped too).
+MAX_FRAMES = 6
 
 # A constant prefix like "https://api.example.com/" fixes the host.
 # "https://api.example.com" (no slash) does not: "@evil.com" can follow it.
@@ -972,6 +976,12 @@ class Tracker:
         if not is_real(origin):
             # Only dangerous if our caller passes tainted data for this
             # parameter: note it in the summary and let the caller decide.
+            # Record the call site that leads toward the sink, so the caller
+            # can see every hop and not just the two endpoints. A direct sink
+            # (call_line is None) adds no frame: it is the sink itself.
+            if call_line is not None:
+                frame = Frame(self.where, self.module.file, call_line)
+                hit = replace(hit, frames=(frame, *hit.frames)[:MAX_FRAMES])
             self.summary.param_sinks.setdefault(origin, set()).add(hit)
             return
         entry = Entry(
@@ -983,6 +993,7 @@ class Tracker:
             route=bool(self.function and is_route(self.function.node)),
             auth=self.auth(),
             guarded=hit.guarded or self.guarded,
+            frames=hit.frames,
         )
         confidence = LOW if hit.weak else HIGH
         key = (hit.rule, hit.file, hit.line)

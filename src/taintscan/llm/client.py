@@ -24,7 +24,10 @@ class OllamaError(RuntimeError):
 class OllamaClient:
     model: str = DEFAULT_MODEL
     host: str = DEFAULT_HOST
-    timeout: int = 180
+    # Generous: a multi-hop finding's prompt is longer, and prefill on CPU is
+    # slow. A real stall still ends in a fallback (triage retries then uses the
+    # heuristic), so a high ceiling only avoids cutting off a working call.
+    timeout: int = 360
     num_ctx: int = 8192
 
     def generate(self, system: str, user: str) -> str:
